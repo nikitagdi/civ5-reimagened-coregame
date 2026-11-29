@@ -94,8 +94,9 @@ lekmod_native_toolchain() {
 			case "$stdlib" in auto|libc++) stdlib=libc++ ;; *) echo "toolchain.sh: the macOS build uses libc++ only" >&2; return 2 ;; esac
 			export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-11.0}"
 			CXX="$llvm/bin/clang++"; CC="$llvm/bin/clang"; AR="$llvm/bin/llvm-ar"; AR_FLAGS=(--format=darwin)
-			# --no-default-config: Homebrew's clang config files pin the Command Line Tools SDK, whose stubs the active linker may not read.
-			TARGET_FLAGS=(--no-default-config -isysroot "$sdk")
+			# Homebrew's clang pins the Command Line Tools SDK (config files, and the default sysroot of its links), whose stubs the
+			# active linker may not read: --no-default-config, and --sysroot (-isysroot alone leaves the link's -syslibroot alone).
+			TARGET_FLAGS=(--no-default-config "--sysroot=$sdk")
 			STDLIB_FLAGS=(-stdlib=libc++)
 			LIBCXX_DIR="$llvm/lib/c++"
 			LINK_FLAGS=("-L$LIBCXX_DIR")
