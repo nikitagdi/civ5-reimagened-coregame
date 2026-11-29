@@ -280,5 +280,6 @@ DIRTY="$(git -C "$ROOT" status --porcelain -- "$GC_REL" headless/portable headle
 echo "build.sh: $OUT/libgamecore.a"
 
 if [ "$MODE" = smoke ]; then
-	exec "$HERE/smoke/smoke.sh" --lib-dir "$OUT" --target "$TARGET" --jobs "$JOBS"
+	# Through bash: the checkout may not keep the executable bit (a Windows clone).
+	exec "$BASH" "$HERE/smoke/smoke.sh" --lib-dir "$OUT" --target "$TARGET" --jobs "$JOBS"
 fi
