@@ -15,6 +15,10 @@
 #          the same libc++ generation as the Linux build, so the containers behave the same (build.sh: HYG-0011 and the frozen
 #          C++03 headers of the wasm build). The SDK is the one of the active developer directory (SDKROOT, else
 #          `xcrun --show-sdk-path`); MACOSX_DEPLOYMENT_TARGET defaults to 11.0, Rust's for aarch64-apple-darwin.
+#          A development core, not the server's: the archive imports pow, log10, logf and atan2 from the system libm, and
+#          Apple's pow differs from glibc's in the last bit for some arguments (pow(2910, 0.75), seen 2026-11-29). An observer
+#          game (runtime/run.sh --scenario observer, seed 1, --ai 3) has the Linux digests up to turn 151 and leaves them at
+#          turn 152; seed 2 --ai 5 stays equal for 200 turns. Its build id is the Linux core's (the saves are not refused).
 #
 # CIV5_LLVM_ROOT: an LLVM 18 install (bin/clang++, bin/llvm-ar, bin/ld.lld, lib/c++); default: `brew --prefix llvm@18`,
 #   /opt/homebrew/opt/llvm@18 or /usr/local/opt/llvm@18. Another major version is refused: the libc++ generation decides

@@ -24,11 +24,14 @@ point `CIV5_GAME_DIR` (or the `--game` argument of the tool) at the Civ5 install
 made from that install, `db/gameplay.db`, `db/loc-en_us.db`, `vfs-index.json`), e.g.
 `C:\Program Files (x86)\Steam\steamapps\common\Sid Meier's Civilization V`. The portable library build itself (`--mode lib`) needs no game files.
 
-## Build path 1: portable library (Linux, WASM)
+## Build path 1: portable library (Linux, macOS, WASM)
 
 Toolchain (as tested): Ubuntu 24.04, clang 18.1.3 (`clang++-18`, `llvm-ar`), GNU make, bash, python3 (3.10+). WASM additionally needs
 [wasi-sdk 33](https://github.com/WebAssembly/wasi-sdk) (`WASI_SDK`, required, no default) and Node.js 22 for the smoke run
-(`--experimental-wasm-exnref`). Windows users build inside WSL.
+(`--experimental-wasm-exnref`). Windows users build inside WSL. macOS (Apple Silicon, tested on macOS 27): bash >= 4 and Homebrew
+`llvm@18` (`brew install bash llvm@18`), Xcode or its Command Line Tools; `--target macos` builds the native core with LLVM 18's
+libc++ (a development core: it follows the Linux one until the math library rounds differently, see `tools/clang/toolchain.sh`), and
+`--target linux` cross-builds the Linux core with an Ubuntu 24.04 x86_64 sysroot (`CIV5_LINUX_SYSROOT`; the libc++ is the sysroot's).
 
 ```sh
 # static library, native (writes <out>/libgamecore.a and <out>/build-info.txt)

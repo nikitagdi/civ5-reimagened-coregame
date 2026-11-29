@@ -1,4 +1,4 @@
-# Portable gamecore (clang, Linux and WASM)
+# Portable gamecore (clang, Linux, macOS and WASM)
 
 The Lekmod gamecore (`LEKMOD_DLL/CvGameCoreDLL_Expansion2`, the 161 sources of the MSVC project) built
 with clang outside Windows, the closed Firaxis libraries it links against rewritten, and the narrow C ABI
@@ -11,10 +11,13 @@ headless/tools/clang/build.sh --mode lib   --target linux --out build/gamecore-l
 headless/tools/clang/build.sh --mode lib   --target wasm  --out build/gamecore-wasm      # needs wasi-sdk 33
 headless/tools/clang/build.sh --mode smoke --target linux --out build/gamecore-linux     # lib + end-to-end test
 headless/tools/clang/build.sh --mode smoke --target wasm  --out build/gamecore-wasm      # same, run under node's WASI
+headless/tools/clang/build.sh --mode smoke --target macos --out build/gamecore-macos     # macOS host, LLVM 18
 ```
 
-- Requirements: bash, make, python3 (VFS overlay), clang 18+ (`CXX`/`CC` override), llvm-ar.
+- Requirements: bash >= 4, make, python3 (VFS overlay), clang 18+ (`CXX`/`CC` override), llvm-ar.
 - wasm: `WASI_SDK` (path of a wasi-sdk 33 install; required, no default).
+- macOS: `CIV5_LLVM_ROOT` (LLVM 18, default Homebrew `llvm@18`) for `--target macos`, and also `CIV5_LINUX_SYSROOT` for
+  `--target linux` (a cross build; its smoke links but does not run). The toolchains are in `headless/tools/clang/toolchain.sh`.
 - Use one `--out` per target/configuration; objects are discarded when the flags change.
 - smoke (wasm also needs node 22+, run with `--experimental-wasm-exnref`): `LUA_SRC` (Lua 5.1.5 `src/`, default `../civ5-reimagened/third_party/lua-5.1.5/src`) and
   `SQLITE_SRC` (directory with `sqlite3.c`, default `../civ5-reimagened/third_party/sqlite-3.53.2`).
