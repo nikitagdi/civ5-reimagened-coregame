@@ -184,7 +184,8 @@ INCLUDES=("$PORT/include" "$GC" "$GC/CvWorldBuilderMap/include" "$GC/CvGameCoreD
 	"$GC/CvLocalization/include" "$GC/CvGameDatabase/include" "$GC/FirePlace/include"
 	"$GC/FirePlace/include/FireWorks" "$GC/ThirdPartyLibs/Lua51/include" "$PORT/third_party/sqlite" "$PORT/abi")
 
-[ "$TARGET" = wasm ] && INCLUDES=("$PORT/include-wasm" "${INCLUDES[@]}")
+# include-wasm: replacements of the x86 intrinsics headers (a no-op prefetch), for every target without SSE (wasm, arm64 macOS).
+case "$TARGET:$(uname -m)" in wasm:*|macos:arm64|macos:aarch64) INCLUDES=("$PORT/include-wasm" "${INCLUDES[@]}") ;; esac
 
 OBJ="$OUT/obj"
 mkdir -p "$OBJ"
