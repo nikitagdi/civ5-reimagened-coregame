@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # Portable (clang) build of the Lekmod gamecore: headless/portable/README.md.
 #
-#   build.sh --mode lib   --target linux|wasm --out DIR [--jobs N] [--opt -O2] [--stdlib auto|libstdc++|libc++] [--threads]
-#   build.sh --mode smoke --target linux|wasm --out DIR [--jobs N]
+#   build.sh --mode lib   --target linux|macos|wasm --out DIR [--jobs N] [--opt -O2] [--stdlib auto|libstdc++|libc++] [--threads]
+#   build.sh --mode smoke --target linux|macos|wasm --out DIR [--jobs N]
 #   build.sh ... --target linux --pgo-gen            instrumented archive (a training run writes .profraw files, see pgo/README.md)
 #   build.sh ... --target linux --pgo | --pgo-use F  profile-guided archive: the committed pgo/gamecore-linux.profdata, or the profdata F
+#
+# Targets (toolchain.sh has the details): linux = x86_64 Linux, the server core (built on Linux, or cross-built on macOS with
+# CIV5_LLVM_ROOT + CIV5_LINUX_SYSROOT); macos = the macOS host with LLVM 18 + its libc++ (a local dev core; the server ships the
+# linux one); wasm = the replica in the browser (WASI_SDK). Hosts: Linux and macOS, bash >= 4 (macOS: brew install bash).
 #
 # lib:   DIR/libgamecore.a (gamecore + rewritten Firaxis libraries + host layer + gamecore_abi.h v0)
 #        and DIR/build-info.txt. No Lua and no SQLite objects inside: the consumer links those once.
@@ -18,11 +22,14 @@
 # layout, not semantics: the build id (below) is unchanged, and the digest and the save of a turn are bit-equal with and without it
 # (headless/tools/clang/pgo/README.md). The profile belongs to a source state; a stale one is still correct, only less fast.
 #
-# Environment: CXX/CC (linux, default clang++-18/clang-18), WASI_SDK (wasm), LUA_SRC (Lua 5.1.5 src
-# dir for smoke), SQLITE_SRC (dir with sqlite3.c for smoke), see smoke/smoke.sh for defaults.
+# Environment: CXX/CC/AR (linux on Linux, default clang++-18/clang-18/llvm-ar-18), CIV5_LLVM_ROOT (macos, and linux on macOS),
+# CIV5_LINUX_SYSROOT (linux on macOS), WASI_SDK (wasm), LUA_SRC (Lua 5.1.5 src dir for smoke), SQLITE_SRC (dir with sqlite3.c
+# for smoke), see smoke/smoke.sh for defaults.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=toolchain.sh
+source "$HERE/toolchain.sh"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 GC_REL="LEKMOD_DLL/CvGameCoreDLL_Expansion2"
 GC="$ROOT/$GC_REL"
@@ -31,7 +38,7 @@ PORT="$ROOT/headless/portable"
 MODE=lib
 TARGET=linux
 OUT=
-JOBS="$(nproc 2>/dev/null || echo 4)"
+JOBS="$(lekmod_ncpu)"
 OPT="-O2"
 STDLIB=auto
 THREADS=0
@@ -50,13 +57,13 @@ while [ $# -gt 0 ]; do
 		--pgo-gen) PGO=gen; shift ;;
 		--pgo) PGO=use; PGO_PROFILE="$HERE/pgo/gamecore-linux.profdata"; shift ;;
 		--pgo-use) PGO=use; PGO_PROFILE="$2"; shift 2 ;;
-		-h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+		-h|--help) sed -n '2,20p' "$0"; exit 0 ;;
 		*) echo "build.sh: unknown argument '$1'" >&2; exit 2 ;;
 	esac
 done
 [ -n "$OUT" ] || { echo "build.sh: --out DIR is required" >&2; exit 2; }
 case "$MODE" in lib|smoke) ;; *) echo "build.sh: --mode must be lib or smoke" >&2; exit 2 ;; esac
-case "$TARGET" in linux|wasm) ;; *) echo "build.sh: --target must be linux or wasm" >&2; exit 2 ;; esac
+case "$TARGET" in linux|macos|wasm) ;; *) echo "build.sh: --target must be linux, macos or wasm" >&2; exit 2 ;; esac
 [ "$THREADS" = 0 ] || [ "$TARGET" = wasm ] || { echo "build.sh: --threads is for --target wasm" >&2; exit 2; }
 [ "$PGO" = none ] || [ "$TARGET" = linux ] || { echo "build.sh: --pgo / --pgo-gen / --pgo-use are for --target linux" >&2; exit 2; }
 PGO_FLAGS=()
@@ -67,26 +74,18 @@ case "$PGO" in
 		[ -f "$PGO_PROFILE" ] || { echo "build.sh: profile $PGO_PROFILE not found (headless/tools/clang/pgo/README.md)" >&2; exit 2; }
 		PGO_PROFILE="$(cd "$(dirname "$PGO_PROFILE")" && pwd)/$(basename "$PGO_PROFILE")"
 		PGO_FLAGS=("-fprofile-instr-use=$PGO_PROFILE")
-		PGO_ID="use $(sha1sum "$PGO_PROFILE" | cut -c1-12)" ;;
+		PGO_ID="use $(lekmod_sha1 "$PGO_PROFILE" | cut -c1-12)" ;;
 esac
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 
 # ---- toolchain -----------------------------------------------------------------------------------
-if [ "$TARGET" = linux ]; then
-	CXX="${CXX:-$(command -v clang++-18 || command -v clang++)}"
-	CC="${CC:-$(command -v clang-18 || command -v clang)}"
-	AR="${AR:-$(command -v llvm-ar-18 || command -v llvm-ar || command -v ar)}"
-	TARGET_FLAGS=(-fPIC)
-	# libc++ when available: WASM uses it, and libstdc++/libc++ order std::sort ties differently.
-	if [ "$STDLIB" = auto ]; then
-		if echo '#include <vector>' | "$CXX" -stdlib=libc++ -x c++ -fsyntax-only - >/dev/null 2>&1; then STDLIB=libc++; else STDLIB=libstdc++; fi
-	fi
-	case "$STDLIB" in
-		libc++) STDLIB_FLAGS=(-stdlib=libc++) ;;
-		libstdc++) STDLIB_FLAGS=() ;;
-		*) echo "build.sh: --stdlib must be auto, libstdc++ or libc++" >&2; exit 2 ;;
-	esac
+AR_FLAGS=()
+LIBCXX_DIR=
+if [ "$TARGET" != wasm ]; then
+	# linux (native, or cross from macOS) and macos: toolchain.sh. linux picks libc++ when available: WASM uses it, and
+	# libstdc++/libc++ order std::sort ties differently.
+	lekmod_native_toolchain "$TARGET" "$STDLIB" || exit 2
 else
 	[ -n "${WASI_SDK:-}" ] || { echo "build.sh: WASI_SDK is not set (e.g. WASI_SDK=~/wasi-sdk-33)" >&2; exit 2; }
 	[ -x "$WASI_SDK/bin/clang++" ] || { echo "build.sh: wasi-sdk not found at WASI_SDK=$WASI_SDK" >&2; exit 2; }
@@ -170,7 +169,7 @@ fi
 # digest and the save of a turn are bit-equal with and without it), so a save of a build with another OPT set loads, and a server core
 # with OPTs serves replicas whose core has none.
 FLAGSET_COUNT="$(printf '%s\n' "${DEFINES[@]}" | grep '^LEKMOD_HEADLESS_' | grep -vc '^LEKMOD_HEADLESS_OPT_' || true)"
-FLAGSET_HASH="$(printf '%s\n' "${DEFINES[@]}" | grep '^LEKMOD_HEADLESS_' | grep -v '^LEKMOD_HEADLESS_OPT_' | LC_ALL=C sort | sha1sum | cut -c1-8)"
+FLAGSET_HASH="$(printf '%s\n' "${DEFINES[@]}" | grep '^LEKMOD_HEADLESS_' | grep -v '^LEKMOD_HEADLESS_OPT_' | LC_ALL=C sort | lekmod_sha1 | cut -c1-8)"
 DEFINES+=("LEKMOD_PORTABLE_BUILD_TAG=\"${LEKMOD_BUILD_TAG:-dev}-fx${FLAGSET_COUNT}-${FLAGSET_HASH}\"")
 # Determinism: no FMA contraction, no fast-math, defined signed overflow, no type-based aliasing.
 # -fno-delete-null-pointer-checks: the gamecore null-tests references (`&getLeaderInfo() == NULL`, MSVC keeps
@@ -215,6 +214,7 @@ MK="$OBJ/build.mk"
 {
 	echo "CXX := '$CXX'"
 	echo "AR := '$AR'"
+	echo "ARFLAGS :=$(quote "${AR_FLAGS[@]}")"
 	echo "COMMON :=$(quote "${COMMON[@]}")"
 	echo ".SUFFIXES:"
 	echo "all: $OUT/libgamecore.a"
@@ -241,7 +241,7 @@ MK="$OBJ/build.mk"
 	done
 	echo "$OUT/libgamecore.a: ${objs[*]}"
 	echo "	@rm -f \$@.tmp"
-	echo "	\$(AR) qcs \$@.tmp \$^"
+	echo "	\$(AR) \$(ARFLAGS) qcs \$@.tmp \$^"
 	echo "	@mv \$@.tmp \$@"
 } > "$MK.tmp"
 mv "$MK.tmp" "$MK"
@@ -260,6 +260,8 @@ DIRTY="$(git -C "$ROOT" status --porcelain -- "$GC_REL" headless/portable headle
 	echo "git commit: $COMMIT${DIRTY:+ (dirty)}"
 	echo "archives: libgamecore.a"
 	echo "stdlib: $STDLIB"
+	# macos: the libc++ the archive was compiled against, for the consumer's link (gamecore-sys).
+	[ -z "$LIBCXX_DIR" ] || echo "libc++ dir: $LIBCXX_DIR"
 	echo "flags: ${TARGET_FLAGS[*]} ${STDLIB_FLAGS[*]} ${DIALECT_FLAGS[*]} ${SEMANTIC_FLAGS[*]} $OPT"
 	echo "pgo: $PGO_ID${PGO_PROFILE:+ ($PGO_PROFILE)}"
 	echo "defines: ${DEFINES[*]}"
@@ -268,6 +270,8 @@ DIRTY="$(git -C "$ROOT" status --porcelain -- "$GC_REL" headless/portable headle
 	echo "sqlite: sqlite3 C API 3.x, not included (header used: headless/portable/third_party/sqlite/sqlite3.h)"
 	if [ "$TARGET" = linux ]; then
 		echo "link: libgamecore.a + Lua 5.1.5 (C linkage) + sqlite3 + $STDLIB -lm -lpthread"
+	elif [ "$TARGET" = macos ]; then
+		echo "link: libgamecore.a + Lua 5.1.5 (C linkage) + sqlite3 + libc++ of $LIBCXX_DIR"
 	else
 		echo "link: libgamecore.a + Lua 5.1.5 (C linkage) + sqlite3 (SQLITE_THREADSAFE=0) + libc++ libc++abi libunwind (sysroot lib/$WASM_TRIPLE/eh) + libc"
 	fi

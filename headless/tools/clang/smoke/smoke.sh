@@ -2,21 +2,24 @@
 # Links smoke.c against libgamecore.a (whole archive) + Lua 5.1.5 built as C++ with C linkage + the SQLite
 # amalgamation, with no undefined symbols allowed, and runs it.
 #
-#   smoke.sh --lib-dir DIR [--target linux|wasm] [--jobs N] [--game GAMEDATA_DIR]
+#   smoke.sh --lib-dir DIR [--target linux|macos|wasm] [--jobs N] [--game GAMEDATA_DIR]
 #
 # wasm: links a WASI command (wasi-sdk, exnref EH) and runs it with node's WASI (run_wasi.mjs).
+# linux on macOS (a cross build, ../toolchain.sh): links only; run DIR/smoke/gamecore_smoke on Linux.
 #
 # LUA_SRC: Lua 5.1.5 src dir (default ../civ5-reimagened/third_party/lua-5.1.5/src next to this repo).
 # SQLITE_SRC: dir with sqlite3.c/sqlite3.h (default ../civ5-reimagened/third_party/sqlite-3.53.2).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../toolchain.sh
+source "$HERE/../toolchain.sh"
 ROOT="$(cd "$HERE/../../../.." && pwd)"
 GC="$ROOT/LEKMOD_DLL/CvGameCoreDLL_Expansion2"
 LIB_DIR=
 GAME="${GAME_DIR:-}"
 TARGET=linux
-JOBS="$(nproc 2>/dev/null || echo 4)"
+JOBS="$(lekmod_ncpu)"
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--lib-dir) LIB_DIR="$2"; shift 2 ;;
@@ -52,11 +55,9 @@ if [ "$TARGET" = wasm ]; then
 	SQLITE_FLAGS=(-DSQLITE_THREADSAFE=0 -DSQLITE_TEMP_STORE=3 -DSQLITE_OMIT_WAL -DLONGDOUBLE_TYPE=double)
 	EXE=gamecore_smoke.wasm
 else
-	CXX="${CXX:-$(command -v clang++-18 || command -v clang++)}"
-	CC="${CC:-$(command -v clang-18 || command -v clang)}"
-	TFLAGS=(-fPIC)
-	CXXSTD=()
-	grep -q '^stdlib: libc++' "$LIB_DIR/build-info.txt" 2>/dev/null && CXXSTD=(-stdlib=libc++)
+	lekmod_native_toolchain "$TARGET" "$(lekmod_lib_stdlib "$LIB_DIR")" || exit 2
+	TFLAGS=("${TARGET_FLAGS[@]}")
+	CXXSTD=("${STDLIB_FLAGS[@]}")
 	SQLITE_FLAGS=(-DSQLITE_THREADSAFE=1)
 	EXE=gamecore_smoke
 fi
@@ -98,8 +99,8 @@ if [ "$TARGET" = wasm ]; then
 	[ "$NODE_MAJOR" -ge 24 ] || NODE_FLAGS+=(--no-concurrent-marking --disable-wasm-trap-handler)
 	exec "$NODE" "${NODE_FLAGS[@]}" "$HERE/run_wasi.mjs" "$OUT/$EXE" --preopen "/game=$GAME" -- --game /game
 fi
-"$CXX" "${CXXSTD[@]}" -o "$OUT/$EXE" "$OUT/smoke.o" -Wl,--whole-archive "$LIB_DIR/libgamecore.a" -Wl,--no-whole-archive \
-	"${objs[@]}" "$OUT/sqlite3.o" -Wl,--no-undefined -lm -lpthread
+lekmod_link_native "$OUT/$EXE" "$LIB_DIR/libgamecore.a" "$OUT/smoke.o" "${objs[@]}" "$OUT/sqlite3.o"
 echo "smoke.sh: linked $OUT/$EXE (whole archive, no undefined symbols)"
+if [ "$CROSS" = 1 ]; then echo "smoke.sh: cross build, not run here (run $OUT/$EXE --game GAMEDATA_DIR on Linux)"; exit 0; fi
 cd "$OUT"
 exec "$OUT/$EXE" --game "$GAME"

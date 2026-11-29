@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Scenario runner over gamecore_abi.h.
 #
-#   run.sh --target wasm|linux --lib-dir DIR [--game GAMEDATA_DIR] --scenario boot|db|load|lua|vfs|gameinfo|setup|newgame|observer|dirtybench|humanturn|autochoice|autochoice2|autoplay|saveload|spike-net|mp|mphybrid|timer|dirty|purity|s2|peace|mpslots|mpsave|diplo|wbmapread|wbmap [--turns N] [--seed N] [--seeds N,..] [--ai N[,..]] [--report FILE]
+#   run.sh --target wasm|linux|macos --lib-dir DIR [--game GAMEDATA_DIR] --scenario boot|db|load|lua|vfs|gameinfo|setup|newgame|observer|dirtybench|humanturn|autochoice|autochoice2|autoplay|saveload|spike-net|mp|mphybrid|timer|dirty|purity|s2|peace|mpslots|mpsave|diplo|wbmapread|wbmap [--turns N] [--seed N] [--seeds N,..] [--ai N[,..]] [--report FILE]
 #          [--humans N] [--mode simultaneous|hybrid] [--world-size WORLDSIZE_*] [--game-type network] [--repeat N]
 #
 # DIR is a build.sh output directory that has been through --mode smoke (it holds libgamecore.a and the Lua
@@ -62,6 +62,8 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../toolchain.sh
+source "$HERE/../toolchain.sh"
 ROOT="$(cd "$HERE/../../../.." && pwd)"
 TARGET=linux; LIB_DIR=; GAME=; SCENARIO=boot; TURNS=; SEED=1; SEED_GIVEN=; SEEDS=; AI=; REPORT=; SAVE_AT=30; CONTINUE=20; SAVE_FROM=; STRICT=1
 HUMANS=2; HUMANS_GIVEN=; AI_GIVEN=; LIB_DIR_OFF=; MAP_SCRIPTS=; SIZES=WORLDSIZE_DUEL,WORLDSIZE_HUGE; PARALLEL=; MODE=simultaneous; GAME_TYPE=; WORLD_SIZE=; REPEAT=2; MAPS=; MAP_LIST=(); SCENARIO_DATA=0; NOISES=0,1,2; NOISE_KINDS=
@@ -152,7 +154,7 @@ else
 	[ -n "$AI" ] || AI=1
 	case "$AI" in *,*) echo "run.sh: --ai takes a list only for scenarios autoplay and saveload" >&2; exit 2 ;; esac
 fi
-case "$TARGET" in linux|wasm) ;; *) echo "run.sh: --target must be linux or wasm" >&2; exit 2 ;; esac
+case "$TARGET" in linux|macos|wasm) ;; *) echo "run.sh: --target must be linux, macos or wasm" >&2; exit 2 ;; esac
 [ -n "$LIB_DIR" ] && [ -f "$LIB_DIR/libgamecore.a" ] && [ -f "$LIB_DIR/smoke/sqlite3.o" ] ||
 	{ echo "run.sh: --lib-dir must be a build.sh --mode smoke output (libgamecore.a + smoke/*.o)" >&2; exit 2; }
 LIB_DIR="$(cd "$LIB_DIR" && pwd)"
@@ -175,9 +177,9 @@ if [ "$TARGET" = wasm ]; then
 		-D_WASI_EMULATED_PROCESS_CLOCKS -D_WASI_EMULATED_GETPID -D_WASI_EMULATED_MMAN -D_WASI_EMULATED_SIGNAL)
 	CXXSTD=(-stdlib=libc++); EXE=harness.wasm
 else
-	CC="${CC:-$(command -v clang-18 || command -v clang)}"; CXX="${CXX:-$(command -v clang++-18 || command -v clang++)}"
-	TFLAGS=(-fPIC); CXXSTD=()
-	grep -q '^stdlib: libc++' "$LIB_DIR/build-info.txt" 2>/dev/null && CXXSTD=(-stdlib=libc++)
+	lekmod_native_toolchain "$TARGET" "$(lekmod_lib_stdlib "$LIB_DIR")" || exit 2
+	[ "$CROSS" = 0 ] || { echo "run.sh: --target $TARGET is a cross build on this host; run the scenarios on Linux" >&2; exit 2; }
+	TFLAGS=("${TARGET_FLAGS[@]}"); CXXSTD=("${STDLIB_FLAGS[@]}")
 	EXE=harness
 fi
 
@@ -187,8 +189,7 @@ if [ "$TARGET" = wasm ]; then
 		"${LUA_OBJS[@]}" "$LIB_DIR/smoke/sqlite3.o" -L"$SYSROOT/lib/wasm32-wasip1/eh" -lc++ -lc++abi -lunwind \
 		-lwasi-emulated-process-clocks -lwasi-emulated-getpid -lwasi-emulated-mman -lwasi-emulated-signal -Wl,-z,stack-size=8388608
 else
-	"$CXX" "${CXXSTD[@]}" -o "$BIN/$EXE" "$BIN/harness.o" -Wl,--whole-archive "$LIB_DIR/libgamecore.a" -Wl,--no-whole-archive \
-		"${LUA_OBJS[@]}" "$LIB_DIR/smoke/sqlite3.o" -Wl,--no-undefined -lm -lpthread
+	lekmod_link_native "$BIN/$EXE" "$LIB_DIR/libgamecore.a" "$BIN/harness.o" "${LUA_OBJS[@]}" "$LIB_DIR/smoke/sqlite3.o"
 fi
 
 echo "run.sh: scenario=$SCENARIO target=$TARGET report=$REPORT"

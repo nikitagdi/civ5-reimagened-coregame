@@ -2,18 +2,20 @@
 # Links the G0 spike of B4 gc-replica (replica_spike.c) against a build.sh --mode lib output: libgamecore.a + Lua 5.1.5 (as C++ with C
 # linkage) + the SQLite amalgamation, as smoke/smoke.sh does.
 #
-#   replica/build.sh --lib-dir DIR [--target linux|wasm] [--jobs N]     -> DIR/replica/replica_spike[.wasm]
+#   replica/build.sh --lib-dir DIR [--target linux|macos|wasm] [--jobs N]     -> DIR/replica/replica_spike[.wasm]
 #
 # LUA_SRC, SQLITE_SRC, WASI_SDK: as smoke/smoke.sh. Run (wasm): node --experimental-wasm-exnref smoke/run_wasi.mjs DIR/replica/replica_spike.wasm
 #   --preopen /game=GAMEDATA --preopen /data=SPIKEDIR -- --mode replica --game /game --snap /data/snap-100.gcs1 ...
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../toolchain.sh
+source "$HERE/../toolchain.sh"
 ROOT="$(cd "$HERE/../../../.." && pwd)"
 GC="$ROOT/LEKMOD_DLL/CvGameCoreDLL_Expansion2"
 LIB_DIR=
 TARGET=linux
-JOBS="$(nproc 2>/dev/null || echo 4)"
+JOBS="$(lekmod_ncpu)"
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--lib-dir) LIB_DIR="$2"; shift 2 ;;
@@ -40,11 +42,9 @@ if [ "$TARGET" = wasm ]; then
 	SQLITE_FLAGS=(-DSQLITE_THREADSAFE=0 -DSQLITE_TEMP_STORE=3 -DSQLITE_OMIT_WAL -DLONGDOUBLE_TYPE=double)
 	EXE=replica_spike.wasm
 else
-	CXX="${CXX:-$(command -v clang++-18 || command -v clang++)}"
-	CC="${CC:-$(command -v clang-18 || command -v clang)}"
-	TFLAGS=(-fPIC)
-	CXXSTD=()
-	grep -q '^stdlib: libc++' "$LIB_DIR/build-info.txt" 2>/dev/null && CXXSTD=(-stdlib=libc++)
+	lekmod_native_toolchain "$TARGET" "$(lekmod_lib_stdlib "$LIB_DIR")" || exit 2
+	TFLAGS=("${TARGET_FLAGS[@]}")
+	CXXSTD=("${STDLIB_FLAGS[@]}")
 	SQLITE_FLAGS=(-DSQLITE_THREADSAFE=1)
 	EXE=replica_spike
 fi
@@ -74,7 +74,6 @@ if [ "$TARGET" = wasm ]; then
 		"${objs[@]}" "$OUT/sqlite3.o" -L"$SYSROOT/lib/wasm32-wasip1/eh" -lc++ -lc++abi -lunwind \
 		-lwasi-emulated-process-clocks -lwasi-emulated-getpid -lwasi-emulated-mman -lwasi-emulated-signal -Wl,-z,stack-size=8388608
 else
-	"$CXX" "${CXXSTD[@]}" -o "$OUT/$EXE" "$OUT/replica_spike.o" -Wl,--whole-archive "$LIB_DIR/libgamecore.a" -Wl,--no-whole-archive \
-		"${objs[@]}" "$OUT/sqlite3.o" -Wl,--no-undefined -lm -lpthread
+	lekmod_link_native "$OUT/$EXE" "$LIB_DIR/libgamecore.a" "$OUT/replica_spike.o" "${objs[@]}" "$OUT/sqlite3.o"
 fi
 echo "replica/build.sh: $OUT/$EXE"
